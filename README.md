@@ -1,77 +1,113 @@
 # ocaml-kvm
 
-A minimal x86 virtual machine monitor written in OCaml, on top of Linux KVM.
-
-It boots a 16-bit real-mode image directly (no BIOS, no firmware), drives the
-`KVM_RUN` loop from OCaml, and handles the resulting VM exits (port I/O, MMIO,
-halt, shutdown, ...) in OCaml code.
+A tiny x86 "computer" written in OCaml, running inside your computer with
+help from Linux. It boots a 16-bit program out of nothing, watches that
+program type a message, and prints it:
 
 ```
-$ nix-shell
-$ dune build
-$ dune exec src/main.exe -- check
-$ dune exec src/main.exe -- run          # boots the demo image
+$ make demo
 Hello from OCaml KVM!
 
-ocaml-kvm: guest halted (HLT) after 27 exits
+ocaml-kvm: guest halted (HLT) after 24 exits
 ```
 
-## Layout
+## How the demo works, in plain terms
 
-| Path              | Purpose                                              |
-|-------------------|------------------------------------------------------|
-| `src/kvm_stubs.c` | C FFI: KVM ioctls, guest memory, run-buffer access  |
-| `src/kvm.ml/i`    | OCaml bindings (`Vm`, `Vcpu`, run loop, exits)      |
-| `src/main.ml`     | CLI: `check`, `run`, `dump-sregs`                   |
-| `boot/boot.S`     | 16-bit demo image: writes to COM1, then `hlt`       |
+Modern CPUs have a hardware feature that lets Linux build *virtual*
+computers: each virtual machine gets its own fake CPU, its own fake memory,
+and the real CPU faithfully executes whatever you put there. Linux exposes
+this through a device file, `/dev/kvm`. That's the whole trick — we're not
+*emulating* an x86 machine instruction by instruction; we're asking the real
+hardware to run a guest, and interrupting at interesting moments.
 
-## How it works
+Here's what happens, step by step:
 
-1. `open /dev/kvm`, `KVM_CREATE_VM`, `KVM_CREATE_VCPU`.
-2. Guest RAM is plain anonymous `mmap`; it is registered as memslot 0 at
-   guest physical address 0 via `KVM_SET_USER_MEMORY_REGION` (KVM pins the
-   pages itself, so no OCaml marshalling is involved).
-3. The boot image is written into guest memory and the vCPU is arranged to
-   start fetching at the entry point (`Kvm.boot_real`: all segment bases 0,
-   `RIP = entry`) — this replaces the usual BIOS/firmware reset vector.
-4. `KVM_RUN` in a loop. Each exit is dispatched:
-   - `KVM_EXIT_IO` — `out` to COM1 (0x3F8) is printed to stdout; `in` gets
-     zeros back.
-   - `KVM_EXIT_MMIO` — logged (no devices are mapped).
-   - `KVM_EXIT_HLT` / `KVM_EXIT_SHUTDOWN` — the run loop stops.
-   - Everything else is reported and stops the loop (except `EINTR`, which
-     is retried).
+1. **Ask the kernel for a machine.** We open `/dev/kvm` and create a VM —
+   one virtual CPU and 16 MB of virtual memory (an ordinary chunk of our
+   process's memory, which the kernel pins and treats as the guest's RAM).
 
-## Usage
+2. **Write a program into its memory.** We copy a small 16-bit x86 program
+   (the "boot image", `boot/boot.S`) into the guest's memory at the classic
+   address `0x7C00` — the same spot a real BIOS would load a boot sector to.
+   The program does one thing: it writes the characters of
+   *"Hello from OCaml KVM!"* one at a time to the machine's serial port
+   (COM1, I/O port `0x3F8`), then executes `HLT` — the "do nothing forever"
+   instruction.
 
+3. **Skip the opening ceremony.** A real PC starts by running BIOS firmware,
+   which eventually finds and runs a boot program. KVM has no BIOS, so we do
+   what the firmware would do ourselves: we point the virtual CPU directly at
+   our program (set the segment bases to zero and the instruction pointer to
+   `0x7C00`). The machine now "powers on" straight into our code.
+
+4. **Press run — and wait to be tapped on the shoulder.** We tell the kernel
+   `KVM_RUN`, and the virtual CPU starts executing our program inside the
+   real CPU. It runs at full speed... until it does something we asked to be
+   told about. Writing to a port that no device has claimed is such a
+   moment: the kernel *pauses the whole machine* and hands control back to
+   our OCaml program with a note: *"the guest wrote the byte 'H' to port
+   0x3F8."*
+
+5. **React, then press run again.** Our OCaml run loop reads that note,
+   prints `H` to your terminal, and calls `KVM_RUN` again. The guest resumes
+   exactly where it stopped and doesn't even know it was interrupted.
+
+   Steps 4–5 repeat once per character — you're watching a conversation
+   through a two-way window: the guest knocks (port write), we answer (print),
+   the guest carries on. Run with `--trace` and you'll see every single knock.
+
+6. **The end.** After the last `!`, the guest executes `HLT`. The kernel
+   returns control one final time (`KVM_EXIT_HLT`), our loop prints
+   *"guest halted"*, and we shut the machine down by exiting.
+
+That's the entire emulator: about 350 lines of C to speak the kernel's KVM
+dialect, and about 400 lines of OCaml for the bindings, the run loop, and the
+reactions. The interesting part is that the "emulator" is really a *referee*:
+the hardware does the running, and we only intervene at the moments the
+kernel reports.
+
+## Try it yourself
+
+```sh
+nix-shell shell.nix                 # OCaml + dune toolchain
+dune build                          # builds the emulator and the boot image
+dune exec src/main.exe -- check     # "is KVM available? what can it do?"
+dune exec src/main.exe -- run       # boot the demo image
+dune exec src/main.exe -- run --trace   # watch every VM exit
+dune exec src/main.exe -- dump-sregs    # peek at a fresh vCPU's state
 ```
-ocaml-kvm check                      # probe /dev/kvm capabilities
-ocaml-kvm run                        # boot the default demo image
-ocaml-kvm run --image FILE           # boot a custom image
-ocaml-kvm run --entry 0x7C00         # entry point (default 0x7C00)
-ocaml-kvm run --ram 32               # guest RAM in MiB (default 16)
-ocaml-kvm run --trace                # log every VM exit
-ocaml-kvm run --max-exits N          # bail out after N exits (default 100k)
-ocaml-kvm dump-sregs                 # dump a fresh vCPU's reset state
-```
+
+## Under the hood
+
+| Path              | Role                                              |
+|-------------------|---------------------------------------------------|
+| `src/kvm_stubs.c` | C FFI: KVM ioctls, guest memory, run-buffer access, real-mode boot helper |
+| `src/kvm.ml/i`    | OCaml bindings: `Exit` variant, IO/MMIO accessors, registers |
+| `src/main.ml`     | CLI (`check`/`run`/`dump-sregs`) + the exit-dispatch loop |
+| `boot/boot.S`     | 16-bit demo image, assembled by dune (`as --32` + `objcopy`) |
+
+The run loop (`main.ml:exec`) dispatches each exit: `KVM_EXIT_IO` is printed
+(for COM1) or answered with zeros, `KVM_EXIT_MMIO` is logged (no devices are
+mapped), `EINTR` is retried, and anything fatal (`SHUTDOWN`,
+`INTERNAL_ERROR`, `FAIL_ENTRY`) stops the loop. `Kvm.boot_real` is what
+replaces the missing BIOS: it zeroes every segment base and sets `RIP` to the
+entry point.
+
+### Kernel quirks worth knowing (observed on 7.3.x)
+
+- The vCPU run buffer must be an `mmap` of the vCPU fd — a plain heap buffer
+  is invisible to the kernel and `KVM_RUN` fails with `EINVAL`.
+- `KVM_RUN` must be issued with a **zero** ioctl argument on this kernel;
+  passing the run-buffer pointer yields `EINVAL`.
+- KVM resets vCPUs to fetch at `0xFFFFFFF0` (`CS base=0xFFFF0000`);
+  `boot_real` overrides that so we start at our own entry point.
 
 ## Notes and limitations
 
 - Single vCPU, single thread: the C stubs keep one shared `struct kvm_run`
   buffer for the whole process.
 - No in-kernel irqchip/PIT, no timers, no disk — enough for PIO-driven
-  images like the demo boot sector.
+  images like the demo.
 - Built against the split KVM uapi headers (`<linux/kvm.h>` +
   `<asm/kvm.h>`) of kernel 7.x; the ioctls used are long-stable ABI.
-- The demo image is assembled with `as --32` + `objcopy` by dune (see
-  `boot/dune`).
-
-### Kernel quirks observed on 7.3.x (Arch)
-
-- The vCPU run buffer **must** be an `mmap` of the vCPU fd — a plain heap
-  buffer is invisible to the kernel (`KVM_RUN` then fails with `EINVAL`).
-- `KVM_RUN` must be issued with a **zero** ioctl argument on this kernel;
-  passing the run-buffer pointer yields `EINVAL`.
-- KVM's vCPU reset state fetches at `0xFFFFFFF0` with `CS base=0xFFFF0000,
-  sel=0xF000` (see `dump-sregs`); `Kvm.boot_real` overrides segments so the
-  vCPU starts straight at our entry point with no firmware.
+- See `AGENTS.md` for build/test instructions and the pitfalls list.
