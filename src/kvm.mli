@@ -1,3 +1,4 @@
+open! Core
 (** Minimal OCaml bindings for the Linux KVM API (x86).
 
     The bindings are deliberately thin and mirror the ioctls one-to-one:
@@ -38,11 +39,16 @@ val create_vcpu : vm -> int -> vcpu
 (** [create_vcpu vm id] creates vCPU [id] (issues [KVM_CREATE_VCPU]). *)
 
 val set_memslot :
-  vm -> slot:int -> guest_phys_addr:int64 -> size:int64 -> host_addr:nativeint -> unit
-(** [set_memslot vm ~slot ~guest_phys_addr ~size ~host_addr] maps guest
-    physical address range [[guest_phys_addr, guest_phys_addr + size)] to
-    the host memory at [host_addr] (issues [KVM_SET_USER_MEMORY_REGION],
-    with no region flags). *)
+     vm
+  -> slot:int
+  -> guest_phys_addr:int64
+  -> size:int64
+  -> host_addr:nativeint
+  -> unit
+(** [set_memslot vm ~slot ~guest_phys_addr ~size ~host_addr] maps the guest
+    physical address range [[guest_phys_addr, guest_phys_addr + size)] to the
+    host memory at [host_addr] (issues [KVM_SET_USER_MEMORY_REGION], with no
+    region flags). *)
 
 (** {1 Guest memory} *)
 
@@ -71,7 +77,6 @@ module Exit : sig
     | Mmio
     | Shutdown
     | Fail_entry
-    | Intr
     | Internal_error
     | Other of int
 
@@ -80,8 +85,8 @@ module Exit : sig
 end
 
 val vcpu_run : vcpu -> Exit.t
-(** [vcpu_run vcpu] issues [KVM_RUN] and returns the exit reason.  Raises
-    [Unix_error] on [EINTR]. *)
+(** [vcpu_run vcpu] issues [KVM_RUN] and returns the exit reason.  [EINTR]
+    is retried internally, so it never surfaces. *)
 
 val vcpu_debug_dump_sregs : vcpu -> unit
 (** Prints the current segment/control-register state to stderr.  Debugging

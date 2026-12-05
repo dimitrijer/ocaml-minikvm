@@ -54,7 +54,7 @@ Here's what happens, step by step:
 
    Steps 4–5 repeat once per character — you're watching a conversation
    through a two-way window: the guest knocks (port write), we answer (print),
-   the guest carries on. Run with `--trace` and you'll see every single knock.
+   the guest carries on. Run with `-trace` and you'll see every single knock.
 
 6. **The end.** After the last `!`, the guest executes `HLT`. The kernel
    returns control one final time (`KVM_EXIT_HLT`), our loop prints
@@ -69,15 +69,26 @@ kernel reports.
 ## Try it yourself
 
 ```sh
-nix-shell shell.nix                 # OCaml + dune toolchain
+nix-shell shell.nix                 # niv-pinned toolchain: OCaml + Core/Async + dune
 dune build                          # builds the emulator and the boot image
 dune exec src/main.exe -- check     # "is KVM available? what can it do?"
 dune exec src/main.exe -- run       # boot the demo image
-dune exec src/main.exe -- run --trace   # watch every VM exit
+dune exec src/main.exe -- run -trace   # watch every VM exit
 dune exec src/main.exe -- dump-sregs    # peek at a fresh vCPU's state
+dune exec src/main.exe -- run -help # all flags (JS style: single dash)
 ```
 
 ## Under the hood
+
+The OCaml side is Jane Street style: `open! Core` / `open! Async`, `Or_error`
+at the boundaries, and the CLI is an `Async.Command` group (`check`, `run`,
+`dump-sregs`). The run loop is an Async state machine — one `KVM_RUN` per
+step, exit dispatch in between. Note that `KVM_RUN` is a blocking ioctl and
+our toolchain has no thread-pool package, so it runs inline on the scheduler
+thread; that is fine while the program does exactly one unit of Async work,
+but the vCPU loop should be offloaded to a dedicated thread before anything
+concurrent is added. Output goes through `Async.Print` (the non-blocking
+`Printf` is deliberately shadowed under Async).
 
 | Path              | Role                                              |
 |-------------------|---------------------------------------------------|

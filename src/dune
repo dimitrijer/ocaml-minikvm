@@ -1,6 +1,9 @@
 (library
  (name kvm)
  (modules kvm)
+ (libraries core)
+ (preprocess
+  (pps ppx_jane))
  (foreign_stubs
   (language c)
   (names kvm_stubs)))
@@ -8,4 +11,6 @@
 (executable
  (name main)
  (modules main)
- (libraries kvm unix))
+ (libraries kvm core async core_unix core_unix.command_unix)
+ (preprocess
+  (pps ppx_jane)))

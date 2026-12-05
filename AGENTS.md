@@ -13,9 +13,17 @@ virtual COM1 port and halts.
 ## Environment
 
 - This is a Nix box: **there is no opam and no system OCaml**. Everything
-  happens inside `nix-shell shell.nix` (OCaml 5.5 + dune 3.23 + binutils).
-- Dependencies are OCaml stdlib only (`unix` for the `EINTR` retry) plus
-  libc via C stubs. Do not add opam packages without a strong reason.
+  happens inside `nix-shell shell.nix`.
+- The toolchain comes from a **niv-pinned nixpkgs fork** (`nix/sources.json`,
+  `owner: dimitrijer`, branch `oxcaml-janestreet-bonsai`) that provides the
+  `oxcamlPackages` attribute set: `ocaml` (5.2.0+ox), `dune_3`, `core`,
+  `async`, `core_unix`, `ppx_jane`, etc. Same mechanism as
+  `~/git/bonsai-term-kuma`. Do not switch back to the channel nixpkgs —
+  `oxcamlPackages` does not exist there.
+- Code is **Jane Street style**: `open! Core` / `open! Async` (ppx_jane),
+  `Or_error` at boundaries, `Async.Command` CLI. Dependencies: `core`,
+  `async`, `core_unix`, `ppx_jane` only — no other opam packages without a
+  strong reason (note: `futures` is *not* in the fork).
 - `/dev/kvm` is present and world-accessible on the dev box (kernel 7.3.x,
   bare metal, VMX available).
 
@@ -26,7 +34,7 @@ nix-shell shell.nix                 # enter the dev shell
 dune build                          # build everything (incl. boot.bin)
 dune exec src/main.exe -- check     # probe /dev/kvm capabilities
 dune exec src/main.exe -- run       # boot the demo image
-dune exec src/main.exe -- run --trace   # log every VM exit
+dune exec src/main.exe -- run -trace   # log every VM exit
 dune exec src/main.exe -- dump-sregs    # fresh vCPU reset state
 make demo                           # shortcut for the run above
 ```
@@ -74,6 +82,25 @@ entry) — this replaces the firmware reset vector.
 8. KVM's vCPU reset state fetches at `0xFFFFFFF0` (`CS base=0xFFFF0000`,
    `sel=0xF000`); `boot_real` overrides segments to start at our entry.
    `dump-sregs` shows the raw state before overriding.
+9. **Async shadows blocking `Printf`**: with `open! Async`, `Printf.printf`
+   / `eprintf` / `fprintf` have type `` [> `Probably_should_not_use_blocking... ] ``
+   (not callable). Use `Async.Print.printf` / `Print.eprintf` (non-blocking,
+   from `async_unix`) or explicitly qualified `Core.Printf.eprintf`.
+10. **`Async.Command` basic commands take `unit -> action`**: a param built
+    with `let%map_open.Command x = flag ... and () = return () in fun () ->
+    ...` captures flags in the closure; `fun ~x -> ...` does NOT typecheck
+    against `basic_command`.
+11. **Flags are single-dash JS style** (`-trace`, `-image`, ...). Bare flag
+    names in `flag "trace"` are normalized to `-trace`; `--trace` is "unknown
+    flag" unless the name itself carries the dashes.
+12. **Core shadows the `unix` library's `Unix` module** (use `Core_unix`).
+    That's why the `KVM_RUN` EINTR retry lives in the C stub, not OCaml.
+13. **File I/O**: `In_channel.create` / `input_all` / `close` (the `stdio`
+    package, re-exported by Base); `Sys.file_exists` under Async is Deferred
+    and returns `` [`Yes | `No | `Unknown ] ``.
+14. **`KVM_RUN` blocks the Async scheduler** (no `futures` thread pool in
+    the fork). Fine while the program has a single unit of Async work; if
+    that ever changes, offload the vCPU loop to a dedicated thread first.
 
 ## Style
 

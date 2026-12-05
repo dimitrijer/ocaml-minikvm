@@ -10,7 +10,7 @@ demo:
 	dune exec src/main.exe -- run
 
 trace:
-	dune exec src/main.exe -- run --trace
+	dune exec src/main.exe -- run -trace
 
 dump-sregs:
 	dune exec src/main.exe -- dump-sregs

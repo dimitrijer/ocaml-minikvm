@@ -1,3 +1,4 @@
+open! Core
 (* Minimal OCaml bindings for the Linux KVM API (x86).  See kvm.mli. *)
 
 (* ------------------------------------------------------------------ *)
@@ -10,13 +11,16 @@ external kvm_check_extension : int -> int -> int = "caml_kvm_check_extension"
 external kvm_vcpu_mmap_size : int -> int = "caml_kvm_vcpu_mmap_size"
 external kvm_create_vm : int -> int = "caml_kvm_create_vm"
 external kvm_create_vcpu : int -> int -> int = "caml_kvm_create_vcpu"
+
 external kvm_set_memslot :
   int -> int -> int64 -> int64 -> nativeint -> unit
   = "caml_kvm_set_memslot"
 
 external kvm_alloc_guest_mem : int64 -> nativeint = "caml_kvm_alloc_guest_mem"
+
 external kvm_guest_write : nativeint -> int -> Bytes.t -> int -> unit
   = "caml_kvm_guest_write"
+
 external kvm_guest_read : nativeint -> int -> int -> Bytes.t
   = "caml_kvm_guest_read"
 
@@ -77,9 +81,7 @@ let set_memslot vm ~slot ~guest_phys_addr ~size ~host_addr =
 (* ------------------------------------------------------------------ *)
 
 let alloc_guest_mem size = kvm_alloc_guest_mem size
-
 let guest_write addr off buf len = kvm_guest_write addr off buf len
-
 let guest_read addr off len = kvm_guest_read addr off len
 
 (* ------------------------------------------------------------------ *)
@@ -95,7 +97,6 @@ module Exit = struct
     | Mmio
     | Shutdown
     | Fail_entry
-    | Intr
     | Internal_error
     | Other of int
 
@@ -107,7 +108,6 @@ module Exit = struct
     | 6 -> Mmio
     | 8 -> Shutdown
     | 9 -> Fail_entry
-    | 10 -> Intr
     | 17 -> Internal_error
     | n -> Other n
 
@@ -119,11 +119,11 @@ module Exit = struct
     | Mmio -> "MMIO"
     | Shutdown -> "SHUTDOWN"
     | Fail_entry -> "FAIL_ENTRY"
-    | Intr -> "INTR"
     | Internal_error -> "INTERNAL_ERROR"
     | Other n -> Printf.sprintf "EXIT #%d" n
 end
 
+(* EINTR is absorbed by the C stub (it retries KVM_RUN there). *)
 let vcpu_run vcpu = Exit.decode (kvm_vcpu_run vcpu.vcpu_fd)
 
 let vcpu_debug_dump_sregs vcpu = kvm_debug_dump_sregs vcpu.vcpu_fd

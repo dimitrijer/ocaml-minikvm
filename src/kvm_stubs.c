@@ -169,8 +169,18 @@ CAMLprim value caml_kvm_vcpu_run(value fdv)
   }
   /* NOTE: the KVM_RUN ioctl must be issued with a zero argument on recent
      kernels (passing the run-buffer pointer yields EINVAL); the kernel
-     finds the buffer through the vcpu-fd mmap above. */
-  xioctl(fd, KVM_RUN, 0);
+     finds the buffer through the vcpu-fd mmap above.  EINTR is retried
+     here: a signal interrupting the run is normal and the ioctl is the
+     right place to absorb it. */
+  int r;
+  do {
+    r = ioctl(fd, KVM_RUN, 0);
+  } while (r < 0 && errno == EINTR);
+  if (r < 0) {
+    char buf[64];
+    snprintf(buf, sizeof buf, "kvm ioctl (req 0x%lx)", (unsigned long)KVM_RUN);
+    uerror(buf, Nothing);
+  }
   return val_int((int)run_buf->exit_reason);
 }
 
