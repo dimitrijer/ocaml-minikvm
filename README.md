@@ -1,3 +1,7 @@
+# Note
+
+This was all done by Qwen4 35B A3B. Everything below this line is AI generated.
+
 # ocaml-kvm
 
 A tiny x86 "computer" written in OCaml, running inside your computer with
