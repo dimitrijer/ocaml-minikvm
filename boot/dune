@@ -1,0 +1,7 @@
+(rule
+ (targets boot.bin boot.o)
+ (deps boot.S)
+ (action
+  (progn
+   (run as --32 -o boot.o boot.S)
+   (run objcopy -O binary -j .text boot.o boot.bin))))

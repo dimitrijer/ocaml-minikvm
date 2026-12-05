@@ -1,0 +1,11 @@
+(library
+ (name kvm)
+ (modules kvm)
+ (foreign_stubs
+  (language c)
+  (names kvm_stubs)))
+
+(executable
+ (name main)
+ (modules main)
+ (libraries kvm unix))
